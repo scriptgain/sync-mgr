@@ -15,7 +15,7 @@
        enough fixed width for up to four icon buttons so nothing is clipped. */
     .vx-table th.text-right:last-child, .vx-table td.text-right:last-child { width: 13rem; }
 </style>
-<div class="{{ $flush ? '' : 'rounded-xl ring-1 ring-slate-200 bg-white shadow-sm overflow-hidden' }}">
+<div class="{{ $flush ? '' : 'rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden' }}">
     <table {{ $attributes->merge(['class' =>
         'vx-table w-full text-sm text-left tabular '
         . '[&_thead]:bg-slate-50 [&_thead_th]:px-4 [&_thead_th]:py-3 [&_thead_th]:font-medium [&_thead_th]:text-xs [&_thead_th]:uppercase [&_thead_th]:tracking-wide [&_thead_th]:text-slate-500 '
