@@ -48,28 +48,37 @@ class DashboardController extends Controller
         $recentEvents = SyncEvent::visibleTo($user)->with(['folder:id,name', 'device:id,name'])
             ->latest('occurred_at')->latest('id')->limit(8)->get();
 
-        // 14-day sync activity. One portable query, bucketed per day in PHP.
+        // 14-day sync activity, bucketed in SQL rather than in PHP. The previous
+        // version hydrated every event in the window into Eloquent models and
+        // then walked that collection once per day; the same shape in monitor-mgr
+        // peaked at 344 MB against a 256 MB pool and 500'd the dashboard once the
+        // table grew. COALESCE, DATE() and a conditional SUM are all available on
+        // SQLite and MySQL, so the portability the old comment protected holds.
+        // app.timezone is UTC and timestamps are stored in it, so DATE() and
+        // startOfDay() agree on day boundaries.
         $since = now()->subDays(13)->startOfDay();
-        $recent = SyncEvent::visibleTo($user)
+        $buckets = SyncEvent::visibleTo($user)
             ->where(function ($q) use ($since) {
                 $q->where('occurred_at', '>=', $since)
                     ->orWhere(fn ($q2) => $q2->whereNull('occurred_at')->where('created_at', '>=', $since));
             })
-            ->get(['type', 'occurred_at', 'created_at']);
+            ->groupBy('day')
+            ->selectRaw('DATE(COALESCE(occurred_at, created_at)) as day')
+            ->selectRaw('COUNT(*) as total')
+            ->selectRaw("SUM(CASE WHEN type = 'completed' THEN 1 ELSE 0 END) as done_total")
+            ->selectRaw("SUM(CASE WHEN type IN ('error', 'conflict') THEN 1 ELSE 0 END) as issues_total")
+            ->get()
+            ->keyBy('day');
 
-        $activity = collect(range(0, 13))->map(function ($i) use ($recent) {
+        $activity = collect(range(0, 13))->map(function ($i) use ($buckets) {
             $day = now()->subDays(13 - $i)->startOfDay();
-            $next = $day->copy()->addDay();
-            $onDay = $recent->filter(function ($e) use ($day, $next) {
-                $at = $e->occurred_at ?? $e->created_at;
-                return $at && $at >= $day && $at < $next;
-            });
+            $row = $buckets->get($day->format('Y-m-d'));
 
             return [
                 'label' => $day->format('M j'),
-                'total' => $onDay->count(),
-                'done' => $onDay->where('type', 'completed')->count(),
-                'issues' => $onDay->whereIn('type', ['error', 'conflict'])->count(),
+                'total' => (int) ($row->total ?? 0),
+                'done' => (int) ($row->done_total ?? 0),
+                'issues' => (int) ($row->issues_total ?? 0),
             ];
         })->all();
 
